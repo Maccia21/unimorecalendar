@@ -34,7 +34,7 @@ jobs:
         run: |
           node scripts/build-catalog.mjs
           node scripts/build-pages.mjs
-          git add public/data public/corsi public/sitemap.xml
+          git add public/data public/corsi public/dipartimenti public/index.html public/sitemap.xml
           if git diff --cached --quiet; then
             echo "Catalogo invariato"
           else
