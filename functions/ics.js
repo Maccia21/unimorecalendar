@@ -3,6 +3,7 @@
 
 import { fetchCells, cellsToEvents } from "./_lib/easyacademy.js";
 import { buildICalendar } from "./_lib/icalendar.js";
+import { DIEF_DATA_PATH, weeklyToEvents } from "./_lib/dief.js";
 
 const FEED_TTL_SECONDS = 2 * 3600; // calendar refreshes hit the cache, not UNIMORE
 const EMPTY_TTL_SECONDS = 30 * 60;
@@ -10,8 +11,9 @@ const MAX_LECTURES = 100;
 const MAX_ALERT_MINUTES = 24 * 60;
 
 const RE_AA = /^\d{4}$/;
-const RE_COURSE = /^[A-Za-z0-9._-]{1,40}$/;
-const RE_CURRICULUM = /^[A-Za-z0-9._-]{1,40}\|\d{1,2}$/;
+// Some portal codes contain a space ("20-270 LMI", "20-269 Comune|1").
+const RE_COURSE = /^[A-Za-z0-9._-](?:[A-Za-z0-9._ -]{0,38}[A-Za-z0-9._-])?$/;
+const RE_CURRICULUM = /^[A-Za-z0-9._-](?:[A-Za-z0-9._ -]{0,38}[A-Za-z0-9._-])?\|\d{1,2}$/;
 const RE_LECTURE = /^[A-Za-z0-9._-]{1,80}$/;
 
 export function parseFeedParams(searchParams) {
@@ -71,6 +73,12 @@ export async function onRequestGet(context) {
         if (hit) return hit;
     }
 
+    const dief = await loadDiefTimetable(context, requestUrl, params);
+    if (dief) {
+        const events = weeklyToEvents(dief.teachings, dief.semester, params.lectures);
+        return finish(context, cache, cacheKey, requestUrl, events, params);
+    }
+
     let cells;
     try {
         cells = await fetchCells(params);
@@ -83,7 +91,26 @@ export async function onRequestGet(context) {
         });
     }
 
-    const events = cellsToEvents(cells, params.lectures);
+    return finish(context, cache, cacheKey, requestUrl, cellsToEvents(cells, params.lectures), params);
+}
+
+/** Engineering ("Enzo Ferrari") timetable from the static /data/dief.json, or null for other courses. */
+async function loadDiefTimetable(context, requestUrl, params) {
+    const assets = context.env && context.env.ASSETS;
+    if (!assets) return null;
+    try {
+        const res = await assets.fetch(new URL(DIEF_DATA_PATH, requestUrl.origin));
+        if (!res.ok) return null;
+        const data = await res.json();
+        const teachings = data.percorsi && data.percorsi[`${params.course}|${params.curriculum}`];
+        return teachings && data.semestre ? { teachings, semester: data.semestre } : null;
+    } catch (err) {
+        console.error("Orario Ingegneria non leggibile:", err);
+        return null;
+    }
+}
+
+function finish(context, cache, cacheKey, requestUrl, events, params) {
     const empty = events.length === 0;
     const body = buildICalendar(
         empty ? [placeholderEvent("Non ho trovato lezioni, riprova più tardi!", requestUrl.origin)] : events,

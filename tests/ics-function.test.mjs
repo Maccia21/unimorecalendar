@@ -11,7 +11,7 @@ test("accepts valid feed parameters", () => {
 });
 
 test("rejects malformed or injected parameters", () => {
-    for (const [k, v] of [["aa", "20x6"], ["c", "50 367"], ["a", "PDS0"], ["l", "EC-1,<script>"]]) {
+    for (const [k, v] of [["aa", "20x6"], ["c", "50;367"], ["c", " 50"], ["a", "PDS0"], ["l", "EC-1,<script>"]]) {
         const p = new URLSearchParams(ok);
         p.set(k, v);
         assert.ok(parseFeedParams(p).error, `${k}=${v} dovrebbe essere rifiutato`);
@@ -38,4 +38,31 @@ test("serves an .ics with Cache-Control and returns 503 when the portal fails", 
     globalThis.fetch.mock.mockImplementation(async () => new Response("boom", { status: 500 }));
     const down = await onRequestGet({ request: new Request("https://x.test/ics?" + ok), waitUntil() {} });
     assert.equal(down.status, 503);
+});
+
+test("accepts portal codes that contain a space", () => {
+    const p = new URLSearchParams({ aa: "2026", c: "20-270 LMI", a: "20-269 Comune|1" });
+    assert.equal(parseFeedParams(p).course, "20-270 LMI");
+    assert.equal(parseFeedParams(p).curriculum, "20-269 Comune|1");
+});
+
+test("builds engineering lessons from /data/dief.json without calling the portal", async (t) => {
+    const dief = {
+        semestre: { label: "orario I sem. 2026/27", start: "2026-10-12", end: "2026-10-18", skip: [] },
+        percorsi: {
+            "20-212|20-212-0|1": [{
+                code: "dief-geometria", label: "Geometria", docente: "Maria Rita Casali",
+                slots: [{ day: 1, start: "09:00", end: "11:00", room: "P1.1", site: "[MO 25]" }],
+            }],
+        },
+    };
+    const portal = t.mock.method(globalThis, "fetch", async () => new Response("non chiamare", { status: 500 }));
+    const env = { ASSETS: { fetch: async () => new Response(JSON.stringify(dief)) } };
+    const url = "https://x.test/ics?" + new URLSearchParams({ aa: "2026", c: "20-212", a: "20-212-0|1" });
+    const res = await onRequestGet({ request: new Request(url), env, waitUntil() {} });
+    assert.equal(res.status, 200);
+    const body = await res.text();
+    assert.match(body, /SUMMARY:Geometria/);
+    assert.match(body, /DTSTART:20261012T070000Z/);
+    assert.equal(portal.mock.callCount(), 0);
 });
